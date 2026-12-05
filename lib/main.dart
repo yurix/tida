@@ -15,6 +15,17 @@ import 'features/gallery/grid.dart';
 
 const demo = bool.fromEnvironment('TIDA_DEMO');
 final database = Provider((ref) => LibraryStore(demo: demo));
+typedef ScanTask = Future<void> Function(
+  LibraryStore store,
+  void Function(int, int) progress,
+  bool Function() paused,
+);
+final scanTaskProvider = Provider<ScanTask>((ref) => scan);
+final libraryPermissionProvider = Provider<Future<PermissionState> Function()>(
+  (ref) =>
+      () =>
+          PhotoManager.requestPermissionExtend(requestOption: permissionOption),
+);
 const teal = Color(0xff007c80);
 const labels = ['Início', 'Categorias', 'Limpeza', 'Histórico'];
 const icons = [
@@ -104,7 +115,11 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && scanning) {
+    if ((state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden ||
+            state == AppLifecycleState.detached) &&
+        scanning &&
+        !cancel) {
       setState(() {
         cancel = true;
         interrupted = true;
@@ -114,6 +129,7 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    cancel = true;
     WidgetsBinding.instance.removeObserver(this);
     signal.dispose();
     super.dispose();
@@ -203,13 +219,12 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
     setState(() {
       scanning = true;
       cancel = false;
-      done = total = 0;
+      if (!interrupted) done = total = 0;
       notice = 'Solicitando acesso à biblioteca…';
     });
     try {
-      final access = await PhotoManager.requestPermissionExtend(
-        requestOption: permissionOption,
-      );
+      final access = await ref.read(libraryPermissionProvider)();
+      if (!mounted) return;
       if (!access.hasAccess) {
         setState(() {
           items = [];
@@ -222,7 +237,8 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
             ? 'Apenas as imagens autorizadas estão visíveis.'
             : 'Biblioteca autorizada.',
       );
-      await scan(db, (d, t) {
+      await ref.read(scanTaskProvider)(db, (d, t) {
+        if (!mounted) return;
         if (d % 8 == 0 || d == 1 || d == t) {
           setState(() {
             done = d;
@@ -231,6 +247,7 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
         }
       }, () => cancel);
       final published = await db.read('library');
+      if (!mounted) return;
       setState(() {
         items = List<Item>.from(published['items'] ?? []);
         invalidateGroups();
@@ -239,14 +256,26 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
       });
       await savePreferences();
       interrupted = false;
+    } on ScanPaused {
+      if (!mounted) return;
+      final session = await db.read('session');
+      if (!mounted) return;
+      setState(() {
+        interrupted = true;
+        done = session['done'] ?? 0;
+        total = session['total'] ?? 0;
+        notice = 'Análise pausada. Retome quando quiser.';
+      });
     } catch (e) {
-      setState(
-        () => notice = cancel
-            ? 'Análise pausada.'
-            : 'Não foi possível concluir a análise. Tente novamente.',
-      );
+      if (!mounted) return;
+      final session = await db.read('session');
+      if (!mounted) return;
+      setState(() {
+        interrupted = session['active'] == true;
+        notice = 'Não foi possível concluir a análise. Tente novamente.';
+      });
     } finally {
-      setState(() => scanning = false);
+      if (mounted) setState(() => scanning = false);
     }
   }
 
@@ -607,8 +636,8 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
           tile('Fotos repetidas'),
           if (!demo)
             OutlinedButton(
-              onPressed: scanning ? null : () => go('Análise'),
-              child: const Text('Analisar biblioteca'),
+              onPressed: () => go('Análise'),
+              child: Text(scanning ? 'Ver análise' : 'Analisar biblioteca'),
             ),
         ]);
       } else if (page == 'Categorias') {
@@ -624,11 +653,20 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
           const Text(
             'Autorize o acesso para organizar suas imagens e encontrar cópias. Você revisa cada remoção.',
           ),
-          if (scanning)
-            LinearProgressIndicator(value: total == 0 ? null : done / total),
-          if (scanning) Text('$done de $total imagens analisadas'),
+          if (scanning || interrupted)
+            LinearProgressIndicator(
+              value: total == 0 ? null : (done / total).clamp(0.0, 1.0),
+            ),
+          if (scanning || interrupted)
+            Text('$done de $total imagens analisadas'),
+          if (interrupted && !scanning)
+            const Text(
+              'Ao retomar, a biblioteca será verificada novamente e os resultados salvos serão reaproveitados.',
+            ),
           FilledButton(
-            onPressed: scanning
+            onPressed: scanning && cancel
+                ? null
+                : scanning
                 ? () => setState(() {
                     cancel = true;
                     interrupted = true;
@@ -636,7 +674,7 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
                 : analyze,
             child: Text(
               scanning
-                  ? 'Pausar análise'
+                  ? (cancel ? 'Pausando…' : 'Pausar análise')
                   : interrupted
                   ? 'Retomar análise'
                   : 'Autorizar e analisar',

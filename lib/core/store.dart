@@ -154,7 +154,15 @@ class LibraryStore extends GeneratedDatabase {
         .toList();
   }
 
-  Future<void> beginScan() => customStatement('DELETE FROM scan_assets');
+  Future<void> beginScan() async {
+    await transaction(() async {
+      await customStatement('DELETE FROM scan_assets');
+      await customStatement('INSERT OR REPLACE INTO cache VALUES (?, ?)', [
+        'session',
+        jsonEncode({'active': true, 'done': 0, 'total': 0}),
+      ]);
+    });
+  }
 
   Future<Map<String, dynamic>> asset(String id) async {
     final row = await customSelect(

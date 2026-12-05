@@ -15,16 +15,24 @@ const permissionOption = PermissionRequestOption(
     mediaLocation: false,
   ),
 );
+
+/// The current batch was saved and can be reused in a subsequent scan.
+class ScanPaused implements Exception {
+  const ScanPaused();
+}
+
 Future<void> scan(
   LibraryStore store,
   void Function(int, int) progress,
   bool Function() cancelled,
 ) async {
+  await store.beginScan();
+  if (cancelled()) throw const ScanPaused();
   final albums = await PhotoManager.getAssetPathList(
     type: RequestType.image,
     onlyAll: true,
   );
-  await store.beginScan();
+  if (cancelled()) throw const ScanPaused();
   if (albums.isEmpty) {
     await store.publishScan();
     return;
@@ -38,7 +46,10 @@ Future<void> scan(
       if (entities.isEmpty) break;
       final batch = <Item>[];
       for (final e in entities) {
-        if (cancelled()) throw StateError('Análise cancelada');
+        if (cancelled()) {
+          await store.saveScanBatch(batch, total, analyzed);
+          throw const ScanPaused();
+        }
         final stamp = e.modifiedDateTime.millisecondsSinceEpoch;
         final original = await store.asset(e.id);
         final prior =
@@ -142,6 +153,7 @@ Future<void> scan(
       }
       await store.saveScanBatch(batch, total, analyzed);
     }
+    if (cancelled()) throw const ScanPaused();
     await store.publishScan();
     return;
   } finally {

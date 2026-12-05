@@ -1,4 +1,4 @@
-﻿# Arquitetura
+# Arquitetura
 
 A apresentação Material 3 usa GoRouter e obtém LibraryStore por Riverpod. A galeria resolve miniaturas sob demanda através de photo_manager. O scanner percorre páginas de 64 itens e reutiliza hashes pelo identificador e pela data de modificação. O SHA-256 lê o original em fluxo. O dHash usa uma miniatura reduzida em isolate e distância de Hamming dentro de grupos com prefixo comum. Essa aproximação pode perder pares e sugerir imagens diferentes. Apenas cópias exatas têm seleção inicial.
 
@@ -13,7 +13,7 @@ A análise usa um isolate reutilizado por sessão e pausa quando o aplicativo sa
 
 A versão 2 do banco migra os itens do JSON consolidado para uma tabela assets com índices. A API oferece consultas paginadas. A interface ainda usa o método compatível que recupera todos os itens, e a gravação ainda sincroniza o conjunto completo. A migração de tela, scanner e seleção para operação paginada continua pendente.
 
-As entradas do cache de análise e o progresso da sessão são gravados juntos a cada página de até 64 itens. O catálogo publicado só é substituído quando a análise termina. Uma interrupção dentro de uma página pode exigir o reprocessamento dessa página.
+As entradas do cache de análise e o progresso da sessão são gravados juntos a cada página de até 64 itens. O catálogo publicado só é substituído quando a análise termina. Ao pausar, o lote concluído é salvo antes da interrupção. Um encerramento inesperado pode exigir o reprocessamento da parte ainda não gravada.
 
 A versão 3 adiciona uma tabela de análise separada. Cada página de resultados é gravada em transação e a publicação substitui o catálogo em uma única transação, conciliando remoções externas. O scanner consulta registros anteriores individualmente e não acumula os resultados na varredura. A interface ainda carrega a biblioteca completa após a publicação.
 

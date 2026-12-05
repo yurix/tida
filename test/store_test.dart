@@ -201,4 +201,42 @@ void main() {
     expect((await store.exactGroupsPage()).single['bytes'], 30);
     expect((await store.asset('a'))['id'], 'a');
   });
+  test(
+    'reinício da varredura preserva o cache e o catálogo publicado',
+    () async {
+      final store = LibraryStore(executor: NativeDatabase.memory());
+      addTearDown(store.close);
+      await store.save('library', {
+        'items': [
+          {
+            'id': 'old',
+            'category': 'Fotos',
+            'size': 3,
+            'date': 1,
+            'manual': true,
+          },
+        ],
+      });
+      await store.beginScan();
+      expect((await store.read('session'))['active'], true);
+      await store.saveScanBatch(
+        [
+          {
+            'id': 'new',
+            'category': 'Fotos',
+            'size': 9,
+            'date': 2,
+            'sha': 'abc',
+          },
+        ],
+        10,
+        1,
+      );
+      await store.beginScan();
+      expect((await store.read('asset/new'))['sha'], 'abc');
+      expect((await store.asset('old'))['manual'], true);
+      expect((await store.read('session'))['active'], true);
+      expect((await store.read('session'))['done'], 0);
+    },
+  );
 }
