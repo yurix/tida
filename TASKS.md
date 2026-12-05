@@ -1,0 +1,27 @@
+﻿# Estado da implementação
+
+O Tida integra acesso local à galeria, revisão de duplicatas, classificação por metadados e OCR local, SHA-256, pHash, dHash e estimativa de nitidez. O painel consulta a capacidade de armazenamento e a análise pode ser pausada e retomada com reaproveitamento dos resultados por arquivo. A galeria permite agrupar, ordenar, proteger e reclassificar imagens.
+
+## Cobertura
+
+O teste de escala usa 50 mil registros sintéticos para verificar agrupamento e cálculo de economia. A medição de tempo, memória e bateria com 50 mil arquivos reais continua pendente. A classificação de memes usa regras sobre texto e posição da legenda.
+
+Os cenários de acesso limitado, mudança externa durante a revisão, confirmação do sistema e restauração da lixeira ainda exigem validação ponta a ponta. O build iOS e a verificação de arquivos disponíveis apenas no iCloud dependem de um ambiente Apple.
+
+Validação em 05/12/2026. flutter analyze sem problemas, 11 testes unitários e de widgets aprovados, teste de revisão demonstrativa e teste de OCR e armazenamento aprovados no emulador Android. APK debug compilado. A revisão inicial de integração foi repetida após conflito entre compilações simultâneas.
+
+Desempenho: worker reutilizado para SHA-256 e métricas, cache de imagens limitado a 32 MiB, pausa ao sair de primeiro plano e cache dos grupos entre reconstruções. flutter analyze sem problemas e 11 testes aprovados. Pendente: tabelas relacionais, consultas paginadas, seleção por consulta, agrupamento incremental e testes em bibliotecas reais.
+
+Catálogo SQLite versão 2: migração dos itens existentes, índices por categoria, data, tamanho, confiança e hash, e API de consulta paginada. Os widgets e o scanner ainda carregam o catálogo completo e os agrupamentos continuam em memória. Pendente integrar paginação, agregados no banco, seleção por consulta e processamento incremental. Validação: flutter analyze sem problemas e 12 testes aprovados.
+
+O scanner agora grava os resultados parciais e o progresso em uma transação por página de até 64 itens, preservando o catálogo publicado durante análises incompletas. Flutter analyze sem problemas e 13 testes aprovados. A interface ainda carrega todos os itens e permanece pendente a integração de paginação, seleção por consulta e grupos incrementais.
+
+Preferências de aparência e recomendações ignoradas são gravadas sem reescrever o catálogo. Verificação: flutter analyze sem problemas, 13 testes aprovados. A paginação da interface e do scanner permanece pendente.
+
+Correção: o scanner passou a adicionar os itens processados ao lote antes da transação. Antes, as gravações ocorriam individualmente. flutter analyze sem problemas e 13 testes aprovados.
+
+O scanner consulta arquivos no banco por identificador, mantém lotes na tabela de análise e publica a reconciliação em transação, sem acumular os resultados durante a varredura. Alterações manuais ficam desabilitadas durante a análise. Flutter analyze sem problemas e 14 testes aprovados. Pendente substituir a leitura integral usada pelas telas, paginação e seleção por consulta, agrupamento incremental e ensaio de desempenho real.
+
+Classificações manuais e remoções confirmadas atualizam apenas os registros afetados, em transações. A remoção atualiza o histórico na mesma transação. flutter analyze sem problemas e 15 testes aprovados. Permanecem pendentes a paginação usada pela interface, seleção por consulta, grupos incrementais e validação de desempenho em bibliotecas reais.
+
+Galerias das categorias de produção consultam páginas de 96 itens ao rolar. Selecionar todos armazena a consulta e exceções individuais. A versão 4 do banco mantém um índice incremental de contagem e tamanho por SHA-256. Esse índice ainda não alimenta a tela de duplicatas, que continua agrupando em memória, assim como imagens semelhantes. A inicialização ainda carrega o catálogo completo, e a seleção por consulta é avaliada nessa lista. Testes: flutter analyze sem problemas, 18 testes aprovados e um teste de demonstração omitido na suíte padrão; o teste de seleção passou quando executado com TIDA_DEMO=true. Integração no emulador não executou por falta de espaço para instalar o APK.

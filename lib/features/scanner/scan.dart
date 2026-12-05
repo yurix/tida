@@ -1,0 +1,150 @@
+import 'worker.dart';
+
+import 'package:photo_manager/photo_manager.dart';
+
+import 'analysis.dart';
+import 'visual.dart';
+
+import 'package:flutter/services.dart';
+
+import '../../core/store.dart';
+
+const permissionOption = PermissionRequestOption(
+  androidPermission: AndroidPermission(
+    type: RequestType.image,
+    mediaLocation: false,
+  ),
+);
+Future<void> scan(
+  LibraryStore store,
+  void Function(int, int) progress,
+  bool Function() cancelled,
+) async {
+  final albums = await PhotoManager.getAssetPathList(
+    type: RequestType.image,
+    onlyAll: true,
+  );
+  await store.beginScan();
+  if (albums.isEmpty) {
+    await store.publishScan();
+    return;
+  }
+  final album = albums.first, total = await album.assetCountAsync;
+  var analyzed = 0;
+  final worker = await AnalysisWorker.start();
+  try {
+    for (var page = 0; ; page++) {
+      final entities = await album.getAssetListPaged(page: page, size: 64);
+      if (entities.isEmpty) break;
+      final batch = <Item>[];
+      for (final e in entities) {
+        if (cancelled()) throw StateError('Análise cancelada');
+        final stamp = e.modifiedDateTime.millisecondsSinceEpoch;
+        final original = await store.asset(e.id);
+        final prior =
+            original.isNotEmpty &&
+                original['version'] == 2 &&
+                original['stamp'] == stamp
+            ? Map<String, dynamic>.of(original)
+            : await store.read('asset/${e.id}');
+        if (original.isNotEmpty) {
+          prior['manualProtection'] = original['manualProtection'];
+          if (original['manual'] == true) {
+            prior.addAll({
+              'manual': true,
+              'category': original['category'],
+              'confidence': 1.0,
+              'source': 'Manual',
+            });
+          }
+        }
+        if (prior['version'] == 2 &&
+            prior['stamp'] == stamp &&
+            prior['sha'] != null) {
+          final item = {
+            ...prior,
+            'protected': e.isFavorite || prior['manualProtection'] == true,
+          };
+
+          batch.add(item);
+        } else {
+          final name = await e.titleAsync;
+          final item = <String, dynamic>{
+            'id': e.id,
+            'width': e.width,
+            'height': e.height,
+            'album': e.relativePath,
+            'version': 2,
+            'name': name,
+            'stamp': stamp,
+            'date': e.createDateTime.millisecondsSinceEpoch,
+            'pixels': e.width * e.height,
+            'category': prior['manual'] == true
+                ? prior['category']
+                : classify(
+                    name,
+                    e.relativePath ?? '',
+                    await e.mimeTypeAsync ?? '',
+                  ),
+            'manual': prior['manual'] == true,
+            'manualProtection': prior['manualProtection'] == true,
+            'protected': e.isFavorite || prior['manualProtection'] == true,
+            'size': 0,
+          };
+          if (await e.isLocallyAvailable()) {
+            final file = await e.originFile;
+            if (file != null) {
+              item['size'] = await file.length();
+              final path = file.path;
+              item['sha'] = await worker.sha256(path);
+              final animated = await animatedGif(path);
+              if (animated != null) {
+                item['animated'] = animated;
+                if (item['manual'] != true) item['category'] = 'GIFs';
+              }
+            }
+            final thumb = await e.thumbnailDataWithSize(
+              const ThumbnailSize(96, 96),
+            );
+            if (thumb != null) {
+              item.addAll(await worker.metrics(thumb));
+              if (item['category'] == 'Outros' && item['manual'] != true) {
+                final preview = await e.thumbnailDataWithSize(
+                  const ThumbnailSize(1024, 1024),
+                );
+                if (preview != null) {
+                  final rows = await const MethodChannel('tida/local')
+                      .invokeListMethod<dynamic>('ocr', preview);
+                  final category = visualCategory(
+                    rows ?? [],
+                    e.width,
+                    e.height,
+                  );
+                  if (category != null) {
+                    item['category'] = category;
+                    item['source'] = 'OCR local';
+                    item['confidence'] = 0.72;
+                  }
+                }
+              }
+            }
+          }
+          item['source'] ??= item['manual'] == true ? 'Manual' : 'Metadados';
+          item['confidence'] ??= item['manual'] == true
+              ? 1.0
+              : item['category'] == 'Outros'
+              ? 0.0
+              : 0.9;
+          batch.add(item);
+        }
+        analyzed++;
+        progress(analyzed, total);
+      }
+      await store.saveScanBatch(batch, total, analyzed);
+    }
+    await store.publishScan();
+    return;
+  } finally {
+    worker.close();
+  }
+}
