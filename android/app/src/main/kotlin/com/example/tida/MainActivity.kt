@@ -15,6 +15,17 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(engine)
         MethodChannel(engine.dartExecutor.binaryMessenger, "tida/local").setMethodCallHandler { call, result ->
             when (call.method) {
+                "fileMetadata" -> {
+                    val path = call.arguments as String
+                    Thread {
+                        val fields = runCatching {
+                            val exif = android.media.ExifInterface(path)
+                            listOf("Make", "Model", "Software", "ExposureTime", "FNumber")
+                                .associateWith { exif.getAttribute(it) }
+                        }.getOrNull()
+                        runOnUiThread { result.success(fields) }
+                    }.start()
+                }
                 "trashSupported" -> result.success(android.os.Build.VERSION.SDK_INT >= 30)
                 "storage" -> {
                     val volume = StatFs(filesDir.absolutePath)

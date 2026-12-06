@@ -16,6 +16,8 @@ const permissionOption = PermissionRequestOption(
   ),
 );
 
+const _classificationVersion = 4;
+
 /// The current batch was saved and can be reused in a subsequent scan.
 class ScanPaused implements Exception {
   const ScanPaused();
@@ -26,7 +28,7 @@ Future<void> scan(
   void Function(int, int) progress,
   bool Function() cancelled,
 ) async {
-  await store.beginScan();
+  final session = await store.beginScan();
   if (cancelled()) throw const ScanPaused();
   final albums = await PhotoManager.getAssetPathList(
     type: RequestType.image,
@@ -38,6 +40,7 @@ Future<void> scan(
     return;
   }
   final album = albums.first, total = await album.assetCountAsync;
+  final savedCount = ((session['done'] as int?) ?? 0).clamp(0, total);
   var analyzed = 0;
   final worker = await AnalysisWorker.start();
   try {
@@ -47,15 +50,23 @@ Future<void> scan(
       final batch = <Item>[];
       for (final e in entities) {
         if (cancelled()) {
-          await store.saveScanBatch(batch, total, analyzed);
+          await store.saveScanBatch(
+            batch,
+            total,
+            analyzed > savedCount ? analyzed : savedCount,
+          );
           throw const ScanPaused();
         }
         final stamp = e.modifiedDateTime.millisecondsSinceEpoch;
         final original = await store.asset(e.id);
+        final staged = await store.stagedAsset(e.id);
         final prior =
-            original.isNotEmpty &&
-                original['version'] == 2 &&
-                original['stamp'] == stamp
+            staged['version'] == _classificationVersion &&
+                staged['stamp'] == stamp
+            ? staged
+            : original.isNotEmpty &&
+                  original['version'] == _classificationVersion &&
+                  original['stamp'] == stamp
             ? Map<String, dynamic>.of(original)
             : await store.read('asset/${e.id}');
         if (original.isNotEmpty) {
@@ -69,7 +80,7 @@ Future<void> scan(
             });
           }
         }
-        if (prior['version'] == 2 &&
+        if (prior['version'] == _classificationVersion &&
             prior['stamp'] == stamp &&
             prior['sha'] != null) {
           final item = {
@@ -85,7 +96,7 @@ Future<void> scan(
             'width': e.width,
             'height': e.height,
             'album': e.relativePath,
-            'version': 2,
+            'version': _classificationVersion,
             'name': name,
             'stamp': stamp,
             'date': e.createDateTime.millisecondsSinceEpoch,
@@ -112,6 +123,18 @@ Future<void> scan(
               if (animated != null) {
                 item['animated'] = animated;
                 if (item['manual'] != true) item['category'] = 'GIFs';
+              }
+              if (item['manual'] != true &&
+                  (item['category'] == 'Outros' ||
+                      item['category'] == 'Fotos')) {
+                final fields = await const MethodChannel('tida/local')
+                    .invokeMapMethod<String, dynamic>('fileMetadata', path);
+                final category = embeddedCategory(fields ?? {});
+                if (category != null) {
+                  item['category'] = category;
+                  item['source'] = 'EXIF';
+                  item['confidence'] = 0.85;
+                }
               }
             }
             final thumb = await e.thumbnailDataWithSize(
@@ -149,9 +172,13 @@ Future<void> scan(
           batch.add(item);
         }
         analyzed++;
-        progress(analyzed, total);
+        progress(analyzed > savedCount ? analyzed : savedCount, total);
       }
-      await store.saveScanBatch(batch, total, analyzed);
+      await store.saveScanBatch(
+        batch,
+        total,
+        analyzed > savedCount ? analyzed : savedCount,
+      );
     }
     if (cancelled()) throw const ScanPaused();
     await store.publishScan();

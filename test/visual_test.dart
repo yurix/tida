@@ -6,6 +6,58 @@ import 'package:tida/features/scanner/analysis.dart';
 import 'package:tida/features/scanner/visual.dart';
 
 void main() {
+  test('EXIF combina modelo e exposição e identifica software de criação', () {
+    expect(
+      embeddedCategory({'Model': 'iPhone 14', 'ExposureTime': '1/60'}),
+      'Fotos',
+    );
+    expect(embeddedCategory({'Model': 'iPhone 14'}), isNull);
+    expect(
+      embeddedCategory({'Software': 'Mematic', 'Model': 'iPhone 14'}),
+      'Memes',
+    );
+    expect(embeddedCategory({'Software': 'Canva'}), 'Outros');
+    expect(embeddedCategory({}), isNull);
+  });
+  test('origem de importação prevalece sobre nome típico da câmera', () {
+    expect(classify('IMG_1234.jpg', 'Download', ''), 'Outros');
+    expect(classify('IMG_1234.HEIC', '', ''), 'Fotos');
+    expect(classify('IMG_card.png', 'Pictures', ''), 'Outros');
+    expect(classify('20261206.jpg', 'DCIM/Camera/', ''), 'Fotos');
+  });
+  test('uma frase de meme precisa aparecer na legenda', () {
+    expect(
+      visualCategory(
+        [
+          ['Quando você acorda', 0.1, 0.2],
+        ],
+        800,
+        800,
+      ),
+      'Memes',
+    );
+    expect(
+      visualCategory(
+        [
+          ['POV: segunda-feira', 0.8, 0.9],
+        ],
+        800,
+        800,
+      ),
+      'Memes',
+    );
+    expect(
+      visualCategory(
+        [
+          ['Manual', 0.1, 0.2],
+          ['Quando você ligar o aparelho', 0.4, 0.5],
+        ],
+        800,
+        800,
+      ),
+      isNull,
+    );
+  });
   test('texto comum não basta para sugerir meme', () {
     expect(
       visualCategory(

@@ -65,17 +65,22 @@ Map<String, dynamic> visualMetrics(Uint8List bytes) {
 
 String? visualCategory(List<dynamic> rows, int width, int height) {
   if (rows.isEmpty) return null;
-  final text = rows.map((r) => r[0].toString().toLowerCase()).join(' ');
   final statusBar = rows.any(
     (r) => r[1] < 0.12 && RegExp(r'\b\d{1,2}:\d{2}\b|\d{1,3}%').hasMatch(r[0]),
   );
   if (height > width * 1.55 && statusBar && rows.length >= 3) {
     return 'Screenshots';
   }
-  final caption = rows.any((r) => r[1] < 0.25 || r[2] > 0.75);
-  final memePhrase = RegExp(
-    r'\b(quando (eu|você|vc)|expectativa.{0,16}realidade|ninguém:|pov:|when you|me when)\b',
+  if (rows.length > 8) return null;
+  final captions = rows
+      .where((row) => row[1] < 0.25 || row[2] > 0.75)
+      .map((row) => row[0].toString().toLowerCase())
+      .join(' ')
+      .replaceAll(RegExp(r'\s+'), ' ');
+  final phrase = RegExp(
+    r'\b(?:quando (?:eu|voc[eê]|vc)|when you|me when|my face when|minha cara quando|aquele momento (?:em )?que)(?![\wÀ-ÿ])'
+    r'|\b(?:ningu[eé]m|pov)\s*:'
+    r'|\b(?:expectativa.{0,32}realidade|expectation.{0,32}reality)\b',
   );
-  if (caption && rows.length <= 8 && memePhrase.hasMatch(text)) return 'Memes';
-  return null;
+  return phrase.hasMatch(captions) ? 'Memes' : null;
 }

@@ -3,6 +3,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tida/core/store.dart';
 
 void main() {
+  test('retomada reaproveita o lote e remove itens não encontrados na nova leitura', () async {
+    final store = LibraryStore(executor: NativeDatabase.memory());
+    addTearDown(store.close);
+    await store.beginScan();
+    await store.saveScanBatch(
+      [
+        {'id': 'a', 'category': 'Fotos', 'size': 4, 'date': 1, 'sha': 'one'},
+        {'id': 'b', 'category': 'Fotos', 'size': 5, 'date': 2, 'sha': 'two'},
+      ],
+      2,
+      2,
+    );
+    await store.beginScan();
+    expect((await store.stagedAsset('a'))['sha'], 'one');
+    await store.saveScanBatch(
+      [
+        {'id': 'a', 'category': 'Fotos', 'size': 4, 'date': 1, 'sha': 'one'},
+      ],
+      1,
+      1,
+    );
+    await store.publishScan();
+    expect((await store.asset('a'))['sha'], 'one');
+    expect(await store.asset('b'), isEmpty);
+  });
+
   test('catálogo preserva alterações e pagina por categoria', () async {
     final store = LibraryStore(executor: NativeDatabase.memory());
     addTearDown(store.close);
@@ -236,7 +262,8 @@ void main() {
       expect((await store.read('asset/new'))['sha'], 'abc');
       expect((await store.asset('old'))['manual'], true);
       expect((await store.read('session'))['active'], true);
-      expect((await store.read('session'))['done'], 0);
+      expect((await store.read('session'))['done'], 1);
+      expect((await store.stagedAsset('new'))['sha'], 'abc');
     },
   );
 }

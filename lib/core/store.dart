@@ -8,7 +8,7 @@ class LibraryStore extends GeneratedDatabase {
     : super(executor ?? driftDatabase(name: demo ? 'tida_demo' : 'tida'));
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => [];
@@ -35,6 +35,9 @@ class LibraryStore extends GeneratedDatabase {
       'CREATE TABLE scan_assets (id TEXT PRIMARY KEY, value TEXT NOT NULL)',
     );
   }
+
+  Future<void> createScanSeenTable() =>
+      customStatement('CREATE TABLE scan_seen (id TEXT PRIMARY KEY)');
 
   Future<void> createGroupIndex() async {
     await customStatement(
@@ -81,6 +84,7 @@ class LibraryStore extends GeneratedDatabase {
       );
       await createAssets();
       await createScanTable();
+      await createScanSeenTable();
       await createGroupIndex();
     },
     onUpgrade: (_, from, to) async {
@@ -106,6 +110,7 @@ class LibraryStore extends GeneratedDatabase {
       }
       if (from < 3) await createScanTable();
       if (from < 4) await createGroupIndex();
+      if (from < 5) await createScanSeenTable();
     },
   );
 
@@ -154,14 +159,44 @@ class LibraryStore extends GeneratedDatabase {
         .toList();
   }
 
-  Future<void> beginScan() async {
+  Future<Map<String, dynamic>> beginScan() async {
+    late Map<String, dynamic> session;
     await transaction(() async {
-      await customStatement('DELETE FROM scan_assets');
+      session = await read('session');
+      if (session['active'] != true) {
+        await customStatement('DELETE FROM scan_assets');
+        session = {'active': true, 'done': 0, 'total': 0};
+      }
+      await customStatement('DELETE FROM scan_seen');
+      session['resumeAutomatically'] = true;
       await customStatement('INSERT OR REPLACE INTO cache VALUES (?, ?)', [
         'session',
-        jsonEncode({'active': true, 'done': 0, 'total': 0}),
+        jsonEncode(session),
       ]);
     });
+    return session;
+  }
+
+  Future<void> setScanResumeMode(bool automatic) async {
+    await transaction(() async {
+      final session = await read('session');
+      if (session['active'] != true) return;
+      session['resumeAutomatically'] = automatic;
+      await customStatement('INSERT OR REPLACE INTO cache VALUES (?, ?)', [
+        'session',
+        jsonEncode(session),
+      ]);
+    });
+  }
+
+  Future<Map<String, dynamic>> stagedAsset(String id) async {
+    final row = await customSelect(
+      'SELECT value FROM scan_assets WHERE id = ?',
+      variables: [Variable.withString(id)],
+    ).getSingleOrNull();
+    return row == null
+        ? {}
+        : jsonDecode(row.read<String>('value')) as Map<String, dynamic>;
   }
 
   Future<Map<String, dynamic>> asset(String id) async {
@@ -177,6 +212,9 @@ class LibraryStore extends GeneratedDatabase {
   Future<void> publishScan() async {
     await transaction(() async {
       await customStatement(
+        'DELETE FROM scan_assets WHERE id NOT IN (SELECT id FROM scan_seen)',
+      );
+      await customStatement(
         'DELETE FROM assets WHERE id NOT IN (SELECT id FROM scan_assets)',
       );
       await customStatement("""
@@ -189,6 +227,7 @@ class LibraryStore extends GeneratedDatabase {
           bytes=excluded.bytes, confidence=excluded.confidence, sha=excluded.sha, value=excluded.value
       """);
       await customStatement('DELETE FROM scan_assets');
+      await customStatement('DELETE FROM scan_seen');
       await customStatement('INSERT OR REPLACE INTO cache VALUES (?, ?)', [
         'session',
         jsonEncode({'active': false}),
@@ -212,10 +251,18 @@ class LibraryStore extends GeneratedDatabase {
           'asset/${item['id']}',
           jsonEncode(item),
         ]);
+        await customStatement('INSERT OR IGNORE INTO scan_seen VALUES (?)', [
+          item['id'],
+        ]);
       }
       await customStatement('INSERT OR REPLACE INTO cache VALUES (?, ?)', [
         'session',
-        jsonEncode({'active': true, 'done': done, 'total': total}),
+        jsonEncode({
+          'active': true,
+          'done': done,
+          'total': total,
+          'resumeAutomatically': true,
+        }),
       ]);
     });
   }

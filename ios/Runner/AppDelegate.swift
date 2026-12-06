@@ -1,6 +1,7 @@
 import Flutter
 import UIKit
 import Vision
+import ImageIO
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -15,7 +16,19 @@ import Vision
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "TidaLocal") else { return }
     FlutterMethodChannel(name: "tida/local", binaryMessenger: registrar.messenger()).setMethodCallHandler { call, result in
-      if call.method == "storage" {
+      if call.method == "fileMetadata", let path = call.arguments as? String {
+        DispatchQueue.global(qos: .utility).async {
+          var fields: [String: String] = [:]
+          if let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+             let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] {
+            let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any]
+            let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any]
+            for key in ["Make", "Model", "Software"] { fields[key] = tiff?[key] as? String }
+            for key in ["ExposureTime", "FNumber"] { fields[key] = (exif?[key] as? NSNumber)?.stringValue }
+          }
+          DispatchQueue.main.async { result(fields) }
+        }
+      } else if call.method == "storage" {
         let attrs = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())
         if let total = attrs?[.systemSize], let free = attrs?[.systemFreeSize] {
           result([total, free])

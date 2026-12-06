@@ -115,16 +115,43 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if ((state == AppLifecycleState.paused ||
-            state == AppLifecycleState.hidden ||
-            state == AppLifecycleState.detached) &&
-        scanning &&
-        !cancel) {
-      setState(() {
-        cancel = true;
-        interrupted = true;
-      });
+    if (state == AppLifecycleState.resumed) {
+      appInForeground = true;
+      resumeIfNeeded();
+      return;
     }
+    if ((state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached)) {
+      appInForeground = false;
+      if (scanning && !cancel) {
+        setState(() {
+          resumeOnForeground = true;
+          cancel = true;
+          interrupted = true;
+        });
+      }
+    }
+  }
+
+  bool appInForeground = true;
+  bool resumeOnForeground = false;
+
+  void resumeIfNeeded() {
+    if (!appInForeground || !resumeOnForeground || scanning || !interrupted) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !appInForeground ||
+          !resumeOnForeground ||
+          scanning ||
+          !interrupted) {
+        return;
+      }
+      resumeOnForeground = false;
+      analyze();
+    });
   }
 
   @override
@@ -164,6 +191,8 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
       }
       final session = await db.read('session');
       interrupted = session['active'] == true;
+      resumeOnForeground =
+          interrupted && session['resumeAutomatically'] == true;
       if (interrupted) {
         done = session['done'] ?? 0;
         total = session['total'] ?? 0;
@@ -200,7 +229,9 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
         },
       );
     }
+    if (!mounted) return;
     setState(() => loaded = true);
+    resumeIfNeeded();
   }
 
   Future<void> save() => db.save('library', {
@@ -258,6 +289,7 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
       interrupted = false;
     } on ScanPaused {
       if (!mounted) return;
+      await db.setScanResumeMode(resumeOnForeground);
       final session = await db.read('session');
       if (!mounted) return;
       setState(() {
@@ -268,6 +300,8 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
       });
     } catch (e) {
       if (!mounted) return;
+      resumeOnForeground = false;
+      await db.setScanResumeMode(false);
       final session = await db.read('session');
       if (!mounted) return;
       setState(() {
@@ -275,7 +309,10 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
         notice = 'Não foi possível concluir a análise. Tente novamente.';
       });
     } finally {
-      if (mounted) setState(() => scanning = false);
+      if (mounted) {
+        setState(() => scanning = false);
+        resumeIfNeeded();
+      }
     }
   }
 
@@ -668,6 +705,7 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
                 ? null
                 : scanning
                 ? () => setState(() {
+                    resumeOnForeground = false;
                     cancel = true;
                     interrupted = true;
                   })
@@ -893,6 +931,53 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
                   for (final action in ['Proteger', ...categories])
                     PopupMenuItem(value: action, child: Text(action)),
                 ],
+              ),
+            if (gallery && !scanning)
+              IconButton(
+                tooltip: 'Selecionar por tamanho',
+                icon: const Icon(Icons.filter_alt_outlined),
+                onPressed: () async {
+                  final controller = TextEditingController();
+                  var greater = true;
+                  final result = await showDialog<(bool, double)>(
+                    context: c,
+                    builder: (dialogContext) => StatefulBuilder(
+                      builder: (context, update) => AlertDialog(
+                        title: const Text('Selecionar por tamanho'),
+                        content: Column(mainAxisSize: MainAxisSize.min, children: [
+                          DropdownButton<bool>(
+                            value: greater,
+                            items: const [
+                              DropdownMenuItem(value: true, child: Text('Maior que')),
+                              DropdownMenuItem(value: false, child: Text('Menor que')),
+                            ],
+                            onChanged: (value) => update(() => greater = value!),
+                          ),
+                          TextField(controller: controller, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Tamanho em MB')),
+                        ]),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
+                          TextButton(onPressed: () {
+                            final value = double.tryParse(controller.text.replaceAll(',', '.'));
+                            if (value != null && value.isFinite && value >= 0) Navigator.pop(dialogContext, (greater, value));
+                          }, child: const Text('Selecionar')),
+                        ],
+                      ),
+                    ),
+                  );
+                  controller.dispose();
+                  if (result == null || !mounted) return;
+                  setState(() {
+                    clearSelection();
+                    for (final item in filtered) {
+                      final size = item['size'] as int?;
+                      if (item['protected'] != true && size != null &&
+                          (result.$1 ? size > result.$2 * 1000000 : size < result.$2 * 1000000)) {
+                        selected.add(item['id']);
+                      }
+                    }
+                  });
+                },
               ),
             if (gallery)
               IconButton(

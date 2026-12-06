@@ -1,4 +1,4 @@
-﻿import 'dart:io';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -12,8 +12,44 @@ String classify(String name, String path, String mime) {
     return 'Screenshots';
   }
   if (RegExp(r'(^|/)memes?/').hasMatch(source)) return 'Memes';
-  if (RegExp(r'camera|dcim|img_|dsc_|pxl_').hasMatch(source)) return 'Fotos';
+  final folder = path.toLowerCase().replaceAll('\\', '/');
+  final imported = RegExp(
+    r'(?:^|/)(?:downloads?|whatsapp[^/]*|telegram[^/]*|messenger|facebook|instagram)(?:/|$)',
+  ).hasMatch(folder);
+  final file = name.toLowerCase();
+  if (imported || RegExp(r'[-_]wa\d{4,}\.').hasMatch(file)) return 'Outros';
+  if (RegExp(r'(?:^|/)(?:camera|\d{3}apple)(?:/|$)').hasMatch(folder)) {
+    return 'Fotos';
+  }
+  if (RegExp(
+    r'^(?:img_\d{4,8}|(?:pxl_|img_|dsc_?)\d{8}[_-]\d{6,9})(?:[._-].*)?\.(?:jpe?g|heic|heif|dng)$',
+  ).hasMatch(file)) {
+    return 'Fotos';
+  }
   return 'Outros';
+}
+
+String? embeddedCategory(Map<String, dynamic> fields) {
+  final device = '${fields['Make'] ?? ''} ${fields['Model'] ?? ''}'
+      .toLowerCase();
+  final software = (fields['Software'] ?? '').toString().toLowerCase();
+  if (RegExp(r'\b(imgflip|mematic|meme generator)\b').hasMatch(software)) {
+    return 'Memes';
+  }
+  if (RegExp(
+        r'\b(iphone|pixel|galaxy|moto(?:rola)?|redmi|oneplus)\b|\bsm-[a-z0-9]+',
+      ).hasMatch(device) &&
+      (fields['Model'] ?? '').toString().trim().isNotEmpty &&
+      [
+        fields['ExposureTime'],
+        fields['FNumber'],
+      ].any((v) => (double.tryParse('${v ?? ''}'.split('/').first) ?? 0) > 0)) {
+    return 'Fotos';
+  }
+  if (RegExp(r'\b(canva|inkscape|illustrator|figma)\b').hasMatch(software)) {
+    return 'Outros';
+  }
+  return null;
 }
 
 Future<String> digest(String path) async =>
@@ -68,7 +104,8 @@ List<List<Item>> groups(List<Item> items, {bool similar = false}) {
     if (hash == null) continue;
     final key = similar ? hash.substring(4, 8) : hash;
     final bucket = buckets.putIfAbsent(key, () => []);
-    final match = bucket.reversed.take(64)
+    final match = bucket.reversed
+        .take(64)
         .where(
           (g) =>
               !similar ||
@@ -175,4 +212,3 @@ Future<bool?> animatedGif(String path) async {
     await file.close();
   }
 }
-
