@@ -16,7 +16,7 @@ const permissionOption = PermissionRequestOption(
   ),
 );
 
-const _classificationVersion = 4;
+const _classificationVersion = 5;
 
 /// The current batch was saved and can be reused in a subsequent scan.
 class ScanPaused implements Exception {
@@ -48,6 +48,7 @@ Future<void> scan(
       final entities = await album.getAssetListPaged(page: page, size: 64);
       if (entities.isEmpty) break;
       final batch = <Item>[];
+      final known = await store.assetsFor([for (final e in entities) e.id]);
       for (final e in entities) {
         if (cancelled()) {
           await store.saveScanBatch(
@@ -58,11 +59,14 @@ Future<void> scan(
           throw const ScanPaused();
         }
         final stamp = e.modifiedDateTime.millisecondsSinceEpoch;
-        final original = await store.asset(e.id);
-        final staged = await store.stagedAsset(e.id);
-        final prior =
+        final original = known.published[e.id] ?? <String, dynamic>{};
+        final staged = known.staged[e.id] ?? <String, dynamic>{};
+        // Records staged in this session were already fully analyzed, even
+        // when the file was not local (no sha); reuse them on resume.
+        final stagedValid =
             staged['version'] == _classificationVersion &&
-                staged['stamp'] == stamp
+            staged['stamp'] == stamp;
+        final prior = stagedValid
             ? staged
             : original.isNotEmpty &&
                   original['version'] == _classificationVersion &&
@@ -80,9 +84,10 @@ Future<void> scan(
             });
           }
         }
-        if (prior['version'] == _classificationVersion &&
-            prior['stamp'] == stamp &&
-            prior['sha'] != null) {
+        if (stagedValid ||
+            (prior['version'] == _classificationVersion &&
+                prior['stamp'] == stamp &&
+                prior['sha'] != null)) {
           final item = {
             ...prior,
             'protected': e.isFavorite || prior['manualProtection'] == true,
@@ -107,6 +112,7 @@ Future<void> scan(
                     name,
                     e.relativePath ?? '',
                     await e.mimeTypeAsync ?? '',
+                    subtype: e.subtype,
                   ),
             'manual': prior['manual'] == true,
             'manualProtection': prior['manualProtection'] == true,

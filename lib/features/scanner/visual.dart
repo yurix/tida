@@ -41,16 +41,27 @@ Map<String, dynamic> visualMetrics(Uint8List bytes) {
   for (final value in coefficients) {
     hash = (hash << 1) | (value > sorted[31] ? BigInt.one : BigInt.zero);
   }
+  // Normalize the shorter side (keeping the aspect ratio) so sharpness is
+  // comparable between thumbnails of different sizes and proportions.
+  final short = math.min(image.width, image.height);
+  final scaled = short <= 64
+      ? image
+      : img.copyResize(
+          image,
+          width: image.width <= image.height ? 64 : null,
+          height: image.width <= image.height ? null : 64,
+          interpolation: img.Interpolation.average,
+        );
   double sum = 0, squares = 0;
   int count = 0;
-  for (var y = 1; y < image.height - 1; y++) {
-    for (var x = 1; x < image.width - 1; x++) {
+  for (var y = 1; y < scaled.height - 1; y++) {
+    for (var x = 1; x < scaled.width - 1; x++) {
       final lap =
-          image.getPixel(x - 1, y).luminance +
-          image.getPixel(x + 1, y).luminance +
-          image.getPixel(x, y - 1).luminance +
-          image.getPixel(x, y + 1).luminance -
-          4 * image.getPixel(x, y).luminance;
+          scaled.getPixel(x - 1, y).luminance +
+          scaled.getPixel(x + 1, y).luminance +
+          scaled.getPixel(x, y - 1).luminance +
+          scaled.getPixel(x, y + 1).luminance -
+          4 * scaled.getPixel(x, y).luminance;
       sum += lap;
       squares += lap * lap;
       count++;
@@ -68,7 +79,10 @@ String? visualCategory(List<dynamic> rows, int width, int height) {
   final statusBar = rows.any(
     (r) => r[1] < 0.12 && RegExp(r'\b\d{1,2}:\d{2}\b|\d{1,3}%').hasMatch(r[0]),
   );
-  if (height > width * 1.55 && statusBar && rows.length >= 3) {
+  // Phones (≥1.55) and tablets (≥1.3), portrait or landscape; the clock or
+  // battery near the top edge is what identifies a screen capture.
+  final long = math.max(width, height), short = math.min(width, height);
+  if (short > 0 && long >= short * 1.3 && statusBar && rows.length >= 3) {
     return 'Screenshots';
   }
   if (rows.length > 8) return null;

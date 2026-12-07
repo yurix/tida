@@ -29,6 +29,32 @@ void main() {
     expect(await store.asset('b'), isEmpty);
   });
 
+  test('retomada carrega registros salvos e publicados em lote', () async {
+    final store = LibraryStore(executor: NativeDatabase.memory());
+    addTearDown(store.close);
+    await store.beginScan();
+    await store.saveScanBatch(
+      [
+        {'id': 'a', 'category': 'Fotos', 'size': 4, 'date': 1, 'sha': 'one'},
+      ],
+      1,
+      1,
+    );
+    await store.publishScan();
+    await store.beginScan();
+    await store.saveScanBatch(
+      [
+        {'id': 'b', 'category': 'Outros', 'size': 0, 'date': 2},
+      ],
+      2,
+      1,
+    );
+    final known = await store.assetsFor(['a', 'b', 'c']);
+    expect(known.published.keys, ['a']);
+    expect(known.staged.keys, ['b']);
+    expect(known.staged['b']!['sha'], isNull);
+  });
+
   test('catálogo preserva alterações e pagina por categoria', () async {
     final store = LibraryStore(executor: NativeDatabase.memory());
     addTearDown(store.close);

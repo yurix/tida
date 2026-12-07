@@ -35,3 +35,12 @@ Validação da correção: teste de reabertura automática, teste de bloqueio/de
 Seleção por tamanho na galeria: comparação maior ou menor que um valor em MB, preservando itens protegidos. OCR de memes: ajuste dos padrões de legenda. Validação: flutter analyze e flutter test iniciados, sem resultado disponível nesta execução; validação em dispositivo pendente.
 Detecção local revisada em 06/12/2026. Origem de importação, padrões de câmera e posição das legendas entram na classificação. A próxima análise recalcula os resultados antigos e preserva ajustes manuais. flutter analyze sem problemas. flutter test com 26 aprovados e um omitido. Precisão em galerias reais ainda não medida.
 Classificação por EXIF local no Android e iOS. Modelo de celular e parâmetros de captura reforçam Fotos; software de criação identifica memes ou imagens gráficas. Cache atualizado para reanálise. flutter analyze sem problemas, flutter test com 27 aprovados e um omitido. Leitura nativa com arquivos reais em dispositivo ainda pendente.
+Correção da retomada em 07/12/2026: a análise retomada parecia travada. O contador ficava parado enquanto as imagens já analisadas eram conferidas, com 3 a 4 consultas por imagem. Imagens sem arquivo local eram analisadas de novo a cada retomada. Agora os registros são carregados em lote por página, os registros salvos na sessão são reaproveitados mesmo sem SHA, o aviso indica a conferência e o progresso deixa de descartar atualizações. flutter analyze sem problemas, flutter test com 28 aprovados e um omitido. Validação em dispositivo com biblioteca real pendente.
+Heurísticas revisadas em 07/12/2026 (classificação versão 5):
+- Semelhantes: o dHash é dividido em 6 faixas indexadas e os grupos são unidos com union-find. Antes só se comparavam imagens com 16 bits idênticos, e apenas contra o primeiro item do grupo.
+- Cópia mantida: protegida, depois mais pixels, original em vez de recebida (WhatsApp/Downloads), arquivo maior, mais nítida e mais antiga.
+- Nitidez: calculada com o lado menor normalizado em 64 px.
+- Screenshots: reconhecidas pelo subtipo do iOS. O OCR aceita tablets e a horizontal (proporção ≥ 1,3).
+- EXIF: qualquer fabricante com modelo e parâmetros de captura conta como foto.
+- Baixa resolução: deixa de sugerir GIFs e animações.
+flutter analyze sem problemas, flutter test com 35 aprovados e um omitido. Precisão em bibliotecas reais e subtipo em iPhone ainda não validados.

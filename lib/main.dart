@@ -263,14 +263,18 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
         });
         return;
       }
+      final resuming = interrupted;
       setState(
         () => notice = access == PermissionState.limited
             ? 'Apenas as imagens autorizadas estão visíveis.'
+            : resuming
+            ? 'Retomando: conferindo as imagens já analisadas…'
             : 'Biblioteca autorizada.',
       );
       await ref.read(scanTaskProvider)(db, (d, t) {
         if (!mounted) return;
-        if (d % 8 == 0 || d == 1 || d == t) {
+        if (d != done && (d % 8 == 0 || d == 1 || d == t || d - done >= 8) ||
+            t != total) {
           setState(() {
             done = d;
             total = t;
@@ -944,23 +948,54 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
                     builder: (dialogContext) => StatefulBuilder(
                       builder: (context, update) => AlertDialog(
                         title: const Text('Selecionar por tamanho'),
-                        content: Column(mainAxisSize: MainAxisSize.min, children: [
-                          DropdownButton<bool>(
-                            value: greater,
-                            items: const [
-                              DropdownMenuItem(value: true, child: Text('Maior que')),
-                              DropdownMenuItem(value: false, child: Text('Menor que')),
-                            ],
-                            onChanged: (value) => update(() => greater = value!),
-                          ),
-                          TextField(controller: controller, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Tamanho em MB')),
-                        ]),
+                        content: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            DropdownButton<bool>(
+                              value: greater,
+                              items: const [
+                                DropdownMenuItem(
+                                  value: true,
+                                  child: Text('Maior que'),
+                                ),
+                                DropdownMenuItem(
+                                  value: false,
+                                  child: Text('Menor que'),
+                                ),
+                              ],
+                              onChanged: (value) =>
+                                  update(() => greater = value!),
+                            ),
+                            TextField(
+                              controller: controller,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              decoration: const InputDecoration(
+                                labelText: 'Tamanho em MB',
+                              ),
+                            ),
+                          ],
+                        ),
                         actions: [
-                          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancelar')),
-                          TextButton(onPressed: () {
-                            final value = double.tryParse(controller.text.replaceAll(',', '.'));
-                            if (value != null && value.isFinite && value >= 0) Navigator.pop(dialogContext, (greater, value));
-                          }, child: const Text('Selecionar')),
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialogContext),
+                            child: const Text('Cancelar'),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              final value = double.tryParse(
+                                controller.text.replaceAll(',', '.'),
+                              );
+                              if (value != null &&
+                                  value.isFinite &&
+                                  value >= 0) {
+                                Navigator.pop(dialogContext, (greater, value));
+                              }
+                            },
+                            child: const Text('Selecionar'),
+                          ),
                         ],
                       ),
                     ),
@@ -971,8 +1006,11 @@ class _TidaState extends ConsumerState<Tida> with WidgetsBindingObserver {
                     clearSelection();
                     for (final item in filtered) {
                       final size = item['size'] as int?;
-                      if (item['protected'] != true && size != null &&
-                          (result.$1 ? size > result.$2 * 1000000 : size < result.$2 * 1000000)) {
+                      if (item['protected'] != true &&
+                          size != null &&
+                          (result.$1
+                              ? size > result.$2 * 1000000
+                              : size < result.$2 * 1000000)) {
                         selected.add(item['id']);
                       }
                     }

@@ -199,6 +199,36 @@ class LibraryStore extends GeneratedDatabase {
         : jsonDecode(row.read<String>('value')) as Map<String, dynamic>;
   }
 
+  /// Loads staged (scan_assets) and published (assets) records for [ids]
+  /// in two queries, so resuming a scan does not hit the database per item.
+  Future<
+    ({
+      Map<String, Map<String, dynamic>> staged,
+      Map<String, Map<String, dynamic>> published,
+    })
+  >
+  assetsFor(List<String> ids) async {
+    final staged = <String, Map<String, dynamic>>{};
+    final published = <String, Map<String, dynamic>>{};
+    if (ids.isEmpty) return (staged: staged, published: published);
+    final marks = List.filled(ids.length, '?').join(',');
+    final vars = [for (final id in ids) Variable.withString(id)];
+    for (final (table, target) in [
+      ('scan_assets', staged),
+      ('assets', published),
+    ]) {
+      final rows = await customSelect(
+        'SELECT id, value FROM $table WHERE id IN ($marks)',
+        variables: vars,
+      ).get();
+      for (final row in rows) {
+        target[row.read<String>('id')] =
+            jsonDecode(row.read<String>('value')) as Map<String, dynamic>;
+      }
+    }
+    return (staged: staged, published: published);
+  }
+
   Future<Map<String, dynamic>> asset(String id) async {
     final row = await customSelect(
       'SELECT value FROM assets WHERE id = ?',

@@ -1,21 +1,26 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
 
 const categories = ['Fotos', 'Screenshots', 'Memes', 'GIFs', 'Outros'];
-String classify(String name, String path, String mime) {
+
+/// iOS PHAssetMediaSubtype.photoScreenshot, exposed by photo_manager as
+/// `AssetEntity.subtype` (always 0 on Android).
+const iosScreenshotSubtype = 4;
+
+String classify(String name, String path, String mime, {int subtype = 0}) {
   final source = '$path/$name'.toLowerCase();
   if (mime == 'image/gif' || name.toLowerCase().endsWith('.gif')) return 'GIFs';
-  if (RegExp(r'screenshot|screen.?shot|captura de tela').hasMatch(source)) {
+  if (subtype & iosScreenshotSubtype != 0 ||
+      RegExp(r'screenshot|screen.?shot|captura de tela').hasMatch(source)) {
     return 'Screenshots';
   }
   if (RegExp(r'(^|/)memes?/').hasMatch(source)) return 'Memes';
   final folder = path.toLowerCase().replaceAll('\\', '/');
-  final imported = RegExp(
-    r'(?:^|/)(?:downloads?|whatsapp[^/]*|telegram[^/]*|messenger|facebook|instagram)(?:/|$)',
-  ).hasMatch(folder);
+  final imported = _importedFolder.hasMatch(folder);
   final file = name.toLowerCase();
   if (imported || RegExp(r'[-_]wa\d{4,}\.').hasMatch(file)) return 'Outros';
   if (RegExp(r'(?:^|/)(?:camera|\d{3}apple)(?:/|$)').hasMatch(folder)) {
@@ -36,10 +41,17 @@ String? embeddedCategory(Map<String, dynamic> fields) {
   if (RegExp(r'\b(imgflip|mematic|meme generator)\b').hasMatch(software)) {
     return 'Memes';
   }
-  if (RegExp(
-        r'\b(iphone|pixel|galaxy|moto(?:rola)?|redmi|oneplus)\b|\bsm-[a-z0-9]+',
-      ).hasMatch(device) &&
-      (fields['Model'] ?? '').toString().trim().isNotEmpty &&
+  final make = (fields['Make'] ?? '').toString().trim();
+  final model = (fields['Model'] ?? '').toString().trim();
+  // Any camera maker plus model (phones of every brand, DSLRs) counts, as
+  // long as real capture parameters are present.
+  final camera =
+      model.isNotEmpty &&
+      (make.isNotEmpty ||
+          RegExp(
+            r'\b(iphone|pixel|galaxy|moto(?:rola)?|redmi|poco|oneplus|xiaomi|huawei|oppo|vivo|realme)\b|\bsm-[a-z0-9]+',
+          ).hasMatch(device));
+  if (camera &&
       [
         fields['ExposureTime'],
         fields['FNumber'],
@@ -76,14 +88,86 @@ String? differenceHash(Uint8List bytes) {
   }).join();
 }
 
-int distance(String a, String b) {
-  var x = BigInt.parse(a, radix: 16) ^ BigInt.parse(b, radix: 16), n = 0;
-  while (x != BigInt.zero) {
-    x &= x - BigInt.one;
+int _popCount(int x) {
+  var n = 0;
+  while (x != 0) {
+    x &= x - 1;
     n++;
   }
   return n;
 }
+
+/// Hamming distance between two 64-bit hex hashes, computed on 32-bit
+/// halves so it never overflows.
+int distance(String a, String b) {
+  final length = math.max(a.length, b.length);
+  a = a.padLeft(length, '0');
+  b = b.padLeft(length, '0');
+  var n = 0;
+  for (var i = 0; i < length; i += 8) {
+    final end = math.min(length, i + 8);
+    n += _popCount(
+      int.parse(a.substring(i, end), radix: 16) ^
+          int.parse(b.substring(i, end), radix: 16),
+    );
+  }
+  return n;
+}
+
+const _similarDifference = 5, _similarPerceptual = 9;
+
+/// Splits a 64-bit hex hash into [_similarDifference] + 1 bands. Two hashes
+/// within [_similarDifference] bits always share at least one band
+/// (pigeonhole), so indexing every band never misses a candidate pair.
+List<String> _bands(String hash) {
+  final bits = [
+    for (final c in hash.split(''))
+      int.parse(c, radix: 16).toRadixString(2).padLeft(4, '0'),
+  ].join();
+  const count = _similarDifference + 1;
+  final size = (bits.length / count).ceil();
+  return [
+    for (var i = 0; i < count; i++)
+      '$i:${bits.substring(i * size, math.min(bits.length, (i + 1) * size))}',
+  ];
+}
+
+final _importedFolder = RegExp(
+  r'(?:^|/)(?:downloads?|whatsapp[^/]*|telegram[^/]*|messenger|facebook|instagram)(?:/|$)',
+);
+bool _imported(Item i) => _importedFolder.hasMatch(
+  (i['album'] ?? '').toString().toLowerCase().replaceAll('\\', '/'),
+);
+
+/// Orders a group so the best copy comes first: protected, more pixels,
+/// original (not received/downloaded), larger file, sharper, older.
+int _keeperOrder(Item a, Item b) {
+  if (a['protected'] != b['protected']) {
+    return a['protected'] == true ? -1 : 1;
+  }
+  final pixels = ((b['pixels'] ?? 0) as int).compareTo(
+    (a['pixels'] ?? 0) as int,
+  );
+  if (pixels != 0) return pixels;
+  final imported = _imported(a), otherImported = _imported(b);
+  if (imported != otherImported) return imported ? 1 : -1;
+  final size = ((b['size'] ?? 0) as int).compareTo((a['size'] ?? 0) as int);
+  if (size != 0) return size;
+  final sharp = ((b['sharpness'] ?? 0) as num).compareTo(
+    (a['sharpness'] ?? 0) as num,
+  );
+  if (sharp != 0) return sharp;
+  final ad = (a['date'] ?? 0) as int, bd = (b['date'] ?? 0) as int;
+  if (ad != bd && ad > 0 && bd > 0) return ad.compareTo(bd);
+  return 0;
+}
+
+bool _similar(Item a, Item b) =>
+    a['sha'] != b['sha'] &&
+    distance(a['dh'], b['dh']) <= _similarDifference &&
+    (a['ph'] == null ||
+        b['ph'] == null ||
+        distance(a['ph'], b['ph']) <= _similarPerceptual);
 
 typedef Item = Map<String, dynamic>;
 int sizeOf(Iterable<Item> items) =>
@@ -94,58 +178,62 @@ String bytesLabel(int bytes) => bytes < 1000000
     ? '${(bytes / 1000000).toStringAsFixed(1).replaceAll('.', ',')} MB'
     : '${(bytes / 1000000000).toStringAsFixed(1).replaceAll('.', ',')} GB';
 List<List<Item>> groups(List<Item> items, {bool similar = false}) {
-  final buckets = <String, List<List<Item>>>{};
+  if (!similar) {
+    final bySha = <String, List<Item>>{};
+    for (final item in items) {
+      final sha = item['sha'];
+      if (sha is String) bySha.putIfAbsent(sha, () => []).add(item);
+    }
+    return [
+      for (final g in bySha.values)
+        if (g.length > 1) g..sort(_keeperOrder),
+    ];
+  }
+  // Similar: index every band of the difference hash and join matching
+  // pairs with union-find, so a photo similar to any member joins the group.
+  final candidates = <Item>[];
   final exactSeen = <String>{};
   for (final item in items) {
-    if (similar && item['sha'] is String && !exactSeen.add(item['sha'])) {
-      continue;
+    if (item['dh'] is! String || (item['dh'] as String).length != 16) continue;
+    if (item['sha'] is String && !exactSeen.add(item['sha'])) continue;
+    candidates.add(item);
+  }
+  final parent = List.generate(candidates.length, (i) => i);
+  int root(int i) {
+    while (parent[i] != i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
     }
-    final hash = item[similar ? 'dh' : 'sha'] as String?;
-    if (hash == null) continue;
-    final key = similar ? hash.substring(4, 8) : hash;
-    final bucket = buckets.putIfAbsent(key, () => []);
-    final match = bucket.reversed
-        .take(64)
-        .where(
-          (g) =>
-              !similar ||
-              (g.first['sha'] != item['sha'] &&
-                  distance(g.first['dh'], hash) <= 5 &&
-                  (g.first['ph'] == null ||
-                      item['ph'] == null ||
-                      distance(g.first['ph'], item['ph']) <= 9)),
-        )
-        .firstOrNull;
-    if (match != null) {
-      match.add(item);
-    } else {
-      bucket.add([item]);
+    return i;
+  }
+
+  final buckets = <String, List<int>>{};
+  for (var i = 0; i < candidates.length; i++) {
+    final compared = <int>{};
+    for (final band in _bands(candidates[i]['dh'])) {
+      final bucket = buckets.putIfAbsent(band, () => []);
+      for (final j in bucket.reversed.take(64)) {
+        if (!compared.add(j) || root(i) == root(j)) continue;
+        if (_similar(candidates[i], candidates[j])) parent[root(i)] = root(j);
+      }
+      bucket.add(i);
     }
   }
-  return buckets.values
-      .expand((b) => b)
-      .where((g) => g.length > 1)
-      .map(
-        (g) => g
-          ..sort((a, b) {
-            if (a['protected'] != b['protected']) {
-              return a['protected'] == true ? -1 : 1;
-            }
-            final pixels = (b['pixels'] as int).compareTo(a['pixels'] as int);
-            return pixels != 0
-                ? pixels
-                : ((b['sharpness'] ?? 0) as num).compareTo(a['sharpness'] ?? 0);
-          }),
-      )
-      .toList();
+  final grouped = <int, List<Item>>{};
+  for (var i = 0; i < candidates.length; i++) {
+    grouped.putIfAbsent(root(i), () => []).add(candidates[i]);
+  }
+  return [
+    for (final g in grouped.values)
+      if (g.length > 1) g..sort(_keeperOrder),
+  ];
 }
 
 const reviewReasons = {
   'Screenshots antigos': 'Capturas guardadas há mais de seis meses.',
   'Memes antigos': 'Imagens da pasta de memes guardadas há mais de seis meses.',
   'GIFs grandes': 'Arquivos GIF com pelo menos 10 MB.',
-  'Baixa resolução':
-      'Imagens com menos de 0,3 megapixel. Revise o conteúdo antes de decidir.',
+  'Baixa resolução': 'Imagens estáticas com menos de 0,3 megapixel, como miniaturas recebidas. Revise o conteúdo antes de decidir.',
 };
 bool recommended(Item i, String rule, DateTime now) {
   if (i['protected'] == true) return false;
@@ -157,7 +245,12 @@ bool recommended(Item i, String rule, DateTime now) {
     'Screenshots antigos' => old && i['category'] == 'Screenshots',
     'Memes antigos' => old && i['category'] == 'Memes',
     'GIFs grandes' => i['category'] == 'GIFs' && i['size'] >= 10000000,
-    'Baixa resolução' => i['pixels'] > 0 && i['pixels'] < 300000,
+    // GIFs and stickers are small on purpose; keep them out of this rule.
+    'Baixa resolução' =>
+      i['category'] != 'GIFs' &&
+          i['animated'] != true &&
+          i['pixels'] > 0 &&
+          i['pixels'] < 300000,
     _ => false,
   };
 }
